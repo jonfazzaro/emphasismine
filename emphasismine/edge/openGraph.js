@@ -1,4 +1,4 @@
-const cheerio = require("cheerio");
+const {parse: parseHtml} = require("parse5");
 
 module.exports = {fetch: fetchMetadata};
 
@@ -14,17 +14,16 @@ async function parse(html, url) {
             url
         };
 
-    const $ = cheerio.load(html);
+    const tags = openGraphTags(html);
     return {
-        url: og($, "url") || url,
-        title: og($, "title") || $("head title").text(),
-        description: og($, "description"),
-        image: await ogImage($),
+        url: tags.get("og:url") || url,
+        title: tags.get("og:title") || tags.get("title") || "",
+        description: tags.get("og:description"),
+        image: await ogImage(tags.get("og:image")),
     };
 }
 
-async function ogImage($) {
-    const url = og($, "image")
+async function ogImage(url) {
     return await imageIsValid(url) ? url : null
 }
 
@@ -37,6 +36,24 @@ async function imageIsValid(url) {
     }
 }
 
-function og($, property) {
-    return $(`meta[property=og:${property}]`).attr("content");
+function openGraphTags(html) {
+    const tags = new Map();
+    const pending = [parseHtml(html)];
+    while (pending.length) {
+        const node = pending.pop();
+        if (node.tagName === "meta") {
+            const property = node.attrs.find(({name}) => name === "property")?.value;
+            if (property?.startsWith("og:") && !tags.has(property)) {
+                tags.set(property, node.attrs.find(({name}) => name === "content")?.value);
+            }
+        }
+        if (node.tagName === "title" && node.parentNode?.tagName === "head") {
+            const title = node.childNodes.map(child => child.value).join("");
+            tags.set("title", (tags.get("title") || "") + title);
+        }
+        for (let index = (node.childNodes?.length ?? 0) - 1; index >= 0; index--) {
+            pending.push(node.childNodes[index]);
+        }
+    }
+    return tags;
 }
